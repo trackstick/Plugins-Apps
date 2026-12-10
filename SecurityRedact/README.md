@@ -11,12 +11,16 @@ direkt in Notepad++ – auf Knopfdruck, mit Undo-Support.
     ├── src/
     │   ├── SecurityRedact.cpp       ← DLL-Einstiegspunkt (DllMain + NPP-Exports)
     │   ├── PluginDefinition.h       ← Plugin-Name, Befehlsanzahl, Deklarationen
-    │   ├── PluginDefinition.cpp     ← Gesamte Logik: Patterns, Redaction, UI
+    │   ├── PluginDefinition.cpp     ← Menü, Dialoge, Anbindung an Scintilla
+    │   ├── Redactor.h / .cpp        ← Muster und Schwärzung (ohne Windows-Abhängigkeit)
     │   ├── PluginInterface.h        ← Offizielle NPP-Strukturen (FuncItem etc.)
     │   ├── Notepad_plus_msgs.h      ← Offizielle NPP-Messages
     │   ├── Scintilla.h              ← Offizielle Scintilla-API
     │   ├── Sci_Position.h           ← Scintilla-Position-Typen
     │   └── menuCmdID.h              ← NPP-Menü-Kommando-IDs
+    ├── tests/
+    │   └── redactor_test.cpp        ← Tests mit synthetischen Werten
+    ├── CMakeLists.txt               ← Build für CI (DLL nur unter Windows) und Tests
     └── vs.proj/
         └── SecurityRedact.vcxproj  ← Visual Studio 2022 Projektdatei
 
@@ -85,20 +89,41 @@ Alle Änderungen sind per **Strg+Z** rückgängig machbar.
 
 | Kategorie | Beispiele |
 |---|---|
-| AWS | Access Key ID (AKIA…), Secret Access Key |
-| Azure | Storage Account Key, SAS Token |
-| Google | API Key (AIza…) |
-| GitHub / GitLab | ghp_…, glpat-… |
-| Slack | xoxb-… |
-| Stripe | sk_live_…, pk_test_… |
-| Twilio | Account SID, Auth Token |
-| SendGrid | SG.… |
-| Mailgun | key-… |
-| Heroku | UUID-Format API Key |
-| JWT | eyJ…eyJ…signature |
-| PEM | -----BEGIN PRIVATE KEY----- … |
-| Datenbanken | mysql://user:PASS@host |
-| Generisch | password=, api_key=, token=, secret=, … |
+| Cloud | AWS (AKIA…, Secret Key), Azure (Account Key, SAS), Google (AIza…, GOCSPX-…, ya29.…) |
+| KI-Dienste | Anthropic (sk-ant-…), OpenAI (sk-proj-…, sk-…) |
+| Code und Pakete | GitHub (ghp_…, github_pat_…), GitLab (glpat-…), npm, PyPI, Docker Hub |
+| Betrieb | Atlassian (ATATT…), Portainer (ptr_…), healthchecks.io-Ping-URL, Heroku |
+| Kommunikation | Telegram (Bot-Token, chat_id), Slack, Twilio, SendGrid, Mailgun |
+| Zahlung | Stripe (sk_/pk_live/test) |
+| Schlüssel | JWT (u. a. Home Assistant), PEM-Private-Keys (auch OpenSSH, PGP), PuTTY (.ppk), WireGuard |
+| Passwort-Hashes | htpasswd/Traefik ($apr1$, $2y$, auch $$ in Compose) |
+| Zugangsdaten im Kontext | user:pass@ in URLs (https, smb, ftp, DB), Authorization-Header, Bearer, X-Api-Key, curl -u |
+| Personen-/Finanzdaten | IBAN (mit Prüfziffer), WordPress-Anwendungspasswörter |
+| Generisch | password=, token=, api_key=, secret=, JSON-Schlüssel, .env-Variablen (…_TOKEN, …_SECRET, …) |
+
+Bewusst nicht geschwärzt: Zertifikate und öffentliche Schlüssel, Git-SHAs, UUIDs ohne Kontext,
+Verweise wie `${DB_PASSWORD}` oder `${{ secrets.X }}`.
+
+Bekannte Grenzen: Tokens ohne festes Präfix (z. B. Hetzner, Lexware) werden nur im Kontext erkannt
+(Header, Schlüsselname, Umgebungsvariable). Freitext-Passwörter ohne Schlüsselwort bleiben stehen.
+Die Vorschau im Bestätigungsdialog zeigt die ersten sechs Zeichen jedes Funds.
+
+
+---
+
+## Tests und CI
+
+    cmake -S . -B build -DSECURITYREDACT_WERROR=ON
+    cmake --build build
+    ctest --test-dir build --output-on-failure
+
+GitHub Actions (`.github/workflows/securityredact.yml`) prüft bei jedem Push und PR:
+clang-format für die neuen Dateien, Tests mit GCC und Sanitizern, Tests und DLL-Build mit MSVC x64.
+Die DLL liegt als Artefakt am Lauf. Ein Tag `securityredact-vX.Y.Z` legt ein Release mit DLL und
+SHA-256-Prüfsumme an.
+
+`bin64/SecurityRedact.dll` ist ein älterer Stand (1.0) und wird nicht mehr aktualisiert.
+Aktuelle DLLs kommen aus den Releases.
 
 
 ---
