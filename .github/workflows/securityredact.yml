@@ -1,0 +1,96 @@
+# Markus Weigl, Handbreit Softwarelösungen, Berlin 2026
+#
+# SecurityRedact: Format, Tests (GCC + MSVC) und Build der Notepad++-DLL.
+# Ein Tag "securityredact-vX.Y.Z" legt zusätzlich ein Release mit der DLL an.
+name: SecurityRedact
+
+on:
+  push:
+    branches: [main]
+    tags: ["securityredact-v*"]
+    paths:
+      - "SecurityRedact/**"
+      - ".github/workflows/securityredact.yml"
+  pull_request:
+    paths:
+      - "SecurityRedact/**"
+      - ".github/workflows/securityredact.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: SecurityRedact
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: clang-format (neue Dateien)
+        run: clang-format --dry-run --Werror src/Redactor.h src/Redactor.cpp tests/*.cpp
+
+  test-linux:
+    name: Tests (GCC, Sanitizer)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Konfigurieren
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DSECURITYREDACT_WERROR=ON
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+      - name: Bauen
+        run: cmake --build build -j
+      - name: Testen
+        run: ctest --test-dir build --output-on-failure
+
+  build-windows:
+    name: Tests und DLL (MSVC x64)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Konfigurieren
+        run: cmake -S . -B build -A x64 -DSECURITYREDACT_WERROR=ON
+      - name: Bauen
+        run: cmake --build build --config Release
+      # Maßgeblich: das Plugin nutzt zur Laufzeit die std::regex von MSVC.
+      - name: Testen
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Prüfsumme
+        shell: pwsh
+        run: |
+          $dll = "build/Release/SecurityRedact.dll"
+          (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower() + "  SecurityRedact.dll" |
+            Out-File -Encoding ascii build/Release/SecurityRedact.dll.sha256
+          Get-Content build/Release/SecurityRedact.dll.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SecurityRedact-x64
+          path: |
+            SecurityRedact/build/Release/SecurityRedact.dll
+            SecurityRedact/build/Release/SecurityRedact.dll.sha256
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/securityredact-v')
+    needs: [format, test-linux, build-windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SecurityRedact-x64
+          path: dist
+      - name: Release anlegen
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" SecurityRedact.dll SecurityRedact.dll.sha256
+          --repo "$GITHUB_REPOSITORY" --title "SecurityRedact ${GITHUB_REF_NAME#securityredact-}"
+          --notes "Notepad++-Plugin, x64. Installation: siehe SecurityRedact/README.md."

@@ -1,209 +1,36 @@
 //
 // SecurityRedact – PluginDefinition.cpp
-// Gesamte Plugin-Logik: Muster, Erkennung, Schwärzung, UI
+// Plugin-Logik: Menü, Dialoge, Anbindung an Scintilla (Muster: Redactor.cpp)
 //
 #include "PluginDefinition.h"
 #include "menuCmdID.h"
+#include "Redactor.h"
 #include <string>
 #include <vector>
-#include <regex>
 #include <algorithm>
 
 // ── Plugin-Daten (extern, werden in SecurityRedact.cpp deklariert) ─────────────
 FuncItem funcItem[nbFunc];
 NppData  nppData;
 
-// ── Konstanten ────────────────────────────────────────────────────────────────
-static const char* REDACTED_TAG = "[REDACTED]";
-
 // ── Shortcut-Definitionen ─────────────────────────────────────────────────────
 static ShortcutKey sk_all = { true, false, true, 'R' };  // Ctrl+Shift+R
 static ShortcutKey sk_sel = { true, false, true, 'E' };  // Ctrl+Shift+E
 
-// ============================================================================
-// Regex-Pattern-Definitionen
-// Jedes Pattern: { Anzeigename, Regex-String, Capture-Group (0=ganzer Match) }
-// ============================================================================
-struct PatternDef {
-    const char* name;
-    const char* pattern;
-    int         valueGroup; // welche Gruppe enthält den Geheimwert
-};
+// Muster und Schwärzung liegen in Redactor.cpp (ohne Windows-Abhängigkeit, getestet).
+using redact::Finding;
+using redact::redactText;
 
-static const PatternDef PATTERN_DEFS[] = {
-
-    // ── Cloud-Provider ────────────────────────────────────────────────────────
-    { "AWS Access Key ID",
-      R"((AKIA[0-9A-Z]{16}))", 0 },
-
-    { "AWS Secret Access Key",
-      R"((?:aws[_\-]?secret[_\-]?(?:access[_\-]?)?key\s*[=:]\s*["']?)([A-Za-z0-9/+=]{40}))", 1 },
-
-    { "Azure Storage Account Key",
-      R"((?:AccountKey|storageaccountkey)\s*[=:]\s*([A-Za-z0-9+/=]{60,}))", 1 },
-
-    { "Azure SAS Token",
-      R"((?:sig=)([A-Za-z0-9%+/=]{20,}))", 1 },
-
-    { "Google API Key",
-      R"((AIza[0-9A-Za-z\-_]{35}))", 0 },
-
-    // ── Versionskontrolle & CI ────────────────────────────────────────────────
-    { "GitHub Token",
-      R"((gh[pousr]_[A-Za-z0-9]{36,}))", 0 },
-
-    { "GitLab Token (glpat)",
-      R"((glpat-[A-Za-z0-9\-_]{20,}))", 0 },
-
-    // ── Kommunikations-Dienste ────────────────────────────────────────────────
-    { "Slack Token",
-      R"((xox[baprs]-[0-9A-Za-z\-]{10,}))", 0 },
-
-    { "Twilio Account SID",
-      R"((AC[a-f0-9]{32}))", 0 },
-
-    { "Twilio Auth Token",
-      R"((?:twilio[_\-\s]?(?:auth[_\-\s]?)?token\s*[=:]\s*["']?)([a-f0-9]{32}))", 1 },
-
-    // ── Payment & E-Mail ──────────────────────────────────────────────────────
-    { "Stripe Secret Key",
-      R"((sk_(?:live|test)_[0-9A-Za-z]{24,}))", 0 },
-
-    { "Stripe Publishable Key",
-      R"((pk_(?:live|test)_[0-9A-Za-z]{24,}))", 0 },
-
-    { "SendGrid API Key",
-      R"((SG\.[A-Za-z0-9\-_]{22}\.[A-Za-z0-9\-_]{43}))", 0 },
-
-    { "Mailgun API Key",
-      R"((key-[0-9a-f]{32}))", 0 },
-
-    // ── Plattform-Services ────────────────────────────────────────────────────
-    { "Heroku API Key",
-      R"((?:heroku[_\-\s]?(?:api[_\-\s]?)?key\s*[=:]\s*["']?)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))", 1 },
-
-    // ── Kryptografie ─────────────────────────────────────────────────────────
-    { "JWT Token",
-      R"((eyJ[A-Za-z0-9\-_]+\.eyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_.+/=]*))", 0 },
-
-    { "PEM Private Key",
-      R"((-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----))", 0 },
-
-    // ── Datenbank-Verbindungsstrings ──────────────────────────────────────────
-    { "DB Connection String Password",
-      R"((?:jdbc:|mysql:|postgresql:|mongodb(?:\+srv)?:|redis://)(?:[^:@\s]+):([^@\s]+)@)", 1 },
-
-    // ── Generische Key=Value-Muster ───────────────────────────────────────────
-    { "Password",
-      R"((?:password|passwd|pwd|pass)\s*[=:]\s*["']?([^\s"',;\r\n]{4,}))", 1 },
-
-    { "API Key",
-      R"((?:api[_\-]?key|apikey|api[_\-]?secret|app[_\-]?(?:key|secret))\s*[=:]\s*["']?([A-Za-z0-9\-_.+/=]{12,}))", 1 },
-
-    { "Secret Key",
-      R"((?:secret[_\-]?key|secretkey|client[_\-]?secret)\s*[=:]\s*["']?([A-Za-z0-9\-_.+/=]{8,}))", 1 },
-
-    { "Encryption Key",
-      R"((?:encryption[_\-]?key|encrypt[_\-]?key)\s*[=:]\s*["']?([^\s"'\r\n]{8,})["']?)", 1 },
-
-    { "Token",
-      R"((?:token|access[_\-]?token|auth[_\-]?token|bearer[_\-]?token|refresh[_\-]?token|id[_\-]?token)\s*[=:]\s*["']?([A-Za-z0-9\-_.+/=]{8,}))", 1 },
-
-    { "Private Key",
-      R"((?:private[_\-]?key|priv[_\-]?key)\s*[=:]\s*["']?([A-Za-z0-9\-_.+/=]{8,}))", 1 },
-
-    // YAML/TOML: secret: "vollständiger Wert in Anführungszeichen"
-    { "Secret (quoted value)",
-      R"((?:^|\s)secret\s*:\s*"([^"]{4,})")", 1 },
-
-    { "Secret (single-quoted value)",
-      R"((?:^|\s)secret\s*:\s*'([^']{4,})')", 1 },
-
-    { "Generic Secret (high-entropy)",
-      R"((?:secret|credential|auth)\s*[=:"']\s*["']?([A-Za-z0-9+/=]{32,}))", 1 },
-};
-
-// ── Kompilierte Patterns (einmalig beim ersten Aufruf erstellt) ───────────────
-struct CompiledPattern {
-    std::string name;
-    std::regex  rx;
-    int         valueGroup;
-};
-
-static std::vector<CompiledPattern> g_patterns;
-
-static void ensurePatternsCompiled()
+// ── Helper: UTF-8 → UTF-16 für MessageBoxW ───────────────────────────────────
+// Musternamen und Vorschauen sind UTF-8; byteweises Aufweiten verstümmelt Umlaute.
+static std::wstring toWide(const std::string& utf8)
 {
-    if (!g_patterns.empty()) return;
-    for (auto& pd : PATTERN_DEFS) {
-        try {
-            g_patterns.push_back({
-                pd.name,
-                std::regex(pd.pattern, std::regex::ECMAScript | std::regex::icase),
-                pd.valueGroup
-            });
-        }
-        catch (...) { /* ungültiges Pattern überspringen */ }
-    }
-}
-
-// ============================================================================
-// Redaction-Engine
-// ============================================================================
-struct Finding {
-    std::string typeName;
-    std::string preview;   // maskierter Vorschau-Text
-};
-
-static std::string redactText(const std::string& input, std::vector<Finding>& findings)
-{
-    ensurePatternsCompiled();
-    std::string text = input;
-
-    for (auto& cp : g_patterns) {
-        std::string result;
-        result.reserve(text.size());
-        size_t lastEnd = 0;
-
-        auto begin = std::sregex_iterator(text.cbegin(), text.cend(), cp.rx);
-        auto end   = std::sregex_iterator();
-
-        for (auto it = begin; it != end; ++it) {
-            auto& m = *it;
-
-            // Text vor dem Match unverändert übernehmen
-            result.append(text, lastEnd, (size_t)m.position() - lastEnd);
-
-            if (cp.valueGroup == 0) {
-                // Gesamter Match → REDACTED
-                std::string raw = m.str();
-                size_t plen = std::min(raw.size(), (size_t)6);
-                findings.push_back({ cp.name,
-                    raw.substr(0, plen) + std::string(std::min(raw.size() - plen, (size_t)6), '*') });
-                result += REDACTED_TAG;
-            }
-            else {
-                // Nur Capture-Group g ersetzen, Rest behalten
-                int g = cp.valueGroup;
-                std::string full  = m.str();
-                std::string val   = m.str(g);
-                size_t gStart = (size_t)(m.position(g) - m.position());
-                size_t gLen   = val.size();
-
-                size_t plen = std::min(val.size(), (size_t)6);
-                findings.push_back({ cp.name,
-                    val.substr(0, plen) + std::string(std::min(val.size() - plen, (size_t)6), '*') });
-
-                result += full.substr(0, gStart);
-                result += REDACTED_TAG;
-                result += full.substr(gStart + gLen);
-            }
-            lastEnd = (size_t)(m.position() + m.length());
-        }
-        result.append(text, lastEnd, text.size() - lastEnd);
-        text = std::move(result);
-    }
-    return text;
+    if (utf8.empty()) return std::wstring();
+    int len = ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), nullptr, 0);
+    if (len <= 0) return std::wstring(utf8.begin(), utf8.end());
+    std::wstring out((size_t)len, L'\0');
+    ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), (int)utf8.size(), out.data(), len);
+    return out;
 }
 
 // ── Helper: aktuelles Scintilla-Handle ───────────────────────────────────────
@@ -224,8 +51,8 @@ static bool askConfirmation(const std::vector<Finding>& findings, bool selOnly)
 
     size_t show = std::min(findings.size(), (size_t)18);
     for (size_t i = 0; i < show; ++i) {
-        std::wstring wName(findings[i].typeName.begin(), findings[i].typeName.end());
-        std::wstring wPrev(findings[i].preview.begin(), findings[i].preview.end());
+        std::wstring wName = toWide(findings[i].typeName);
+        std::wstring wPrev = toWide(findings[i].preview);
         msg += L"  \u25ba [" + wName + L"]   " + wPrev + L"\n";
     }
     if (findings.size() > show)
@@ -337,17 +164,20 @@ void cmd_MenuSeparator() {}
 void cmd_About()
 {
     ::MessageBoxW(nppData._nppHandle,
-        L"SecurityRedact v1.0\n"
+        L"SecurityRedact v1.1\n"
         L"\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n"
         L"Schwärzt Keys, Tokens, Passwörter und\n"
         L"sicherheitsrelevante Daten in Notepad++.\n\n"
-        L"Erkannte Typen:\n"
-        L"  \u2022 AWS, Azure, Google, GitHub, GitLab\n"
-        L"  \u2022 Stripe, Twilio, SendGrid, Mailgun\n"
-        L"  \u2022 Slack, Heroku\n"
-        L"  \u2022 JWT-Tokens, PEM Private Keys\n"
-        L"  \u2022 DB-Connection-Strings mit Passwort\n"
-        L"  \u2022 password=, api_key=, token=, secret=, ...\n\n"
+        L"Erkannte Typen (Auswahl):\n"
+        L"  \u2022 AWS, Azure, Google (API, OAuth)\n"
+        L"  \u2022 GitHub, GitLab, npm, PyPI, Docker Hub\n"
+        L"  \u2022 Anthropic, OpenAI, Atlassian, Portainer\n"
+        L"  \u2022 Telegram (Bot-Token, Chat-ID), Slack, Twilio\n"
+        L"  \u2022 Stripe, SendGrid, Mailgun, healthchecks.io\n"
+        L"  \u2022 JWT, PEM/PuTTY-Schl\u00fcssel, htpasswd-Hashes\n"
+        L"  \u2022 Zugangsdaten in URLs, Headern, curl -u\n"
+        L"  \u2022 IBAN, WordPress-Anwendungspassw\u00f6rter\n"
+        L"  \u2022 password=, token=, secret=, .env-Variablen\n\n"
         L"Shortcuts:\n"
         L"  Ctrl+Shift+R  \u2192  Dokument schwärzen\n"
         L"  Ctrl+Shift+E  \u2192  Auswahl schwärzen\n\n"

@@ -17,9 +17,12 @@
 
 #include <windows.h>
 
+// Datei ist UTF-8 (Gedankenstrich in FileDescription).
+#pragma code_page(65001)
+
 // ── Versionsnummern hier eintragen ────────────────────────────────────────────
 #define VERSION_MAJOR   1
-#define VERSION_MINOR   0
+#define VERSION_MINOR   1
 #define VERSION_PATCH   0
 #define VERSION_BUILD   0
 // ─────────────────────────────────────────────────────────────────────────────
@@ -39,12 +42,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "Markus Weigl"
             VALUE "FileDescription",  "SecurityRedact – Notepad++ Plugin"
-            VALUE "FileVersion",      "1.0.0"
+            VALUE "FileVersion",      "1.1.0"
             VALUE "InternalName",     "SecurityRedact"
             VALUE "LegalCopyright",   "Markus Weigl"
             VALUE "OriginalFilename", "SecurityRedact.dll"
             VALUE "ProductName",      "SecurityRedact"
-            VALUE "ProductVersion",   "1.0.0"
+            VALUE "ProductVersion",   "1.1.0"
         END
     END
     BLOCK "VarFileInfo"

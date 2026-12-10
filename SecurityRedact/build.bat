@@ -59,9 +59,9 @@ if defined WINDRES (
 echo [..] Kompiliere DLL...
 
 if defined RES_FILE (
-    "!GXX!" -std=c++17 -O2 -shared -DUNICODE -D_UNICODE -DWIN32 -D_WINDOWS -D_CRT_SECURE_NO_WARNINGS -I"%SRC%" "%SRC%\SecurityRedact.cpp" "%SRC%\PluginDefinition.cpp" "!RES_FILE!" -o "%OUT%" -static -static-libgcc -static-libstdc++ -luser32 -lkernel32 -lshlwapi
+    "!GXX!" -std=c++17 -O2 -shared -DUNICODE -D_UNICODE -DWIN32 -D_WINDOWS -D_CRT_SECURE_NO_WARNINGS -I"%SRC%" "%SRC%\SecurityRedact.cpp" "%SRC%\PluginDefinition.cpp" "%SRC%\Redactor.cpp" "!RES_FILE!" -o "%OUT%" -static -static-libgcc -static-libstdc++ -luser32 -lkernel32 -lshlwapi
 ) else (
-    "!GXX!" -std=c++17 -O2 -shared -DUNICODE -D_UNICODE -DWIN32 -D_WINDOWS -D_CRT_SECURE_NO_WARNINGS -I"%SRC%" "%SRC%\SecurityRedact.cpp" "%SRC%\PluginDefinition.cpp" -o "%OUT%" -static -static-libgcc -static-libstdc++ -luser32 -lkernel32 -lshlwapi
+    "!GXX!" -std=c++17 -O2 -shared -DUNICODE -D_UNICODE -DWIN32 -D_WINDOWS -D_CRT_SECURE_NO_WARNINGS -I"%SRC%" "%SRC%\SecurityRedact.cpp" "%SRC%\PluginDefinition.cpp" "%SRC%\Redactor.cpp" -o "%OUT%" -static -static-libgcc -static-libstdc++ -luser32 -lkernel32 -lshlwapi
 )
 
 if !errorlevel! neq 0 (

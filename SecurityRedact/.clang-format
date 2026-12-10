@@ -1,0 +1,7 @@
+# Markus Weigl, Handbreit Softwarelösungen, Berlin 2026
+# Gilt für neue Dateien (Redactor.*, tests/); die CI prüft nur diese.
+# Die übernommenen Template-Dateien behalten ihre bisherige Formatierung.
+BasedOnStyle: Google
+IndentWidth: 4
+ColumnLimit: 120
+AccessModifierOffset: -4
