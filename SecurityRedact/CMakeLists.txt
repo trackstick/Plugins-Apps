@@ -48,7 +48,8 @@ if (WIN32)
         src/SecurityRedact.rc
     )
     target_include_directories(SecurityRedact PRIVATE src)
-    target_compile_definitions(SecurityRedact PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+    # NOMINMAX: windows.h definiert sonst min/max als Makro und bricht std::min.
+    target_compile_definitions(SecurityRedact PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS NOMINMAX)
     if (MSVC)
         target_compile_options(SecurityRedact PRIVATE /W3 /utf-8 /EHsc)
     else()
